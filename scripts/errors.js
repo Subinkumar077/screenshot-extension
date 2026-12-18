@@ -45,7 +45,7 @@ const RESTRICTED_HOSTS = [
 ];
 
 export const RESTRICTED_MESSAGE =
-  'Browsers do not allow extensions to capture this kind of page (browser pages, the extension store and similar). Open a regular website and try again.';
+  'Open a regular website to take a screenshot. Browser pages and extension stores block capture.';
 
 export const FILE_ACCESS_MESSAGE =
   'To capture local files, open the extension’s details page and turn on “Allow access to file URLs”.';

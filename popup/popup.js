@@ -19,7 +19,7 @@ function showNotice(message, isError = true) {
   notice.hidden = false;
 }
 
-function setCardsDisabled(disabled) {
+function setActionsDisabled(disabled) {
   btnArea.disabled = disabled;
   btnFull.disabled = disabled;
 }
@@ -30,6 +30,7 @@ function showProgress(percent, text) {
   const p = Math.max(0, Math.min(100, Math.round(percent)));
   progressFill.style.width = `${p}%`;
   progressBar.setAttribute('aria-valuenow', String(p));
+  $('percent').textContent = p + '%';
   if (text) progressText.textContent = text;
 }
 
@@ -52,13 +53,13 @@ async function init() {
   [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || tab.id == null) {
     showNotice('No active tab was found.');
-    setCardsDisabled(true);
+    setActionsDisabled(true);
     return;
   }
 
   if (isRestrictedUrl(tab.url)) {
     showNotice(RESTRICTED_MESSAGE);
-    setCardsDisabled(true);
+    setActionsDisabled(true);
     return;
   }
   if (isFileUrl(tab.url)) {
@@ -71,7 +72,7 @@ async function init() {
     });
     if (!allowed) {
       showNotice(FILE_ACCESS_MESSAGE);
-      setCardsDisabled(true);
+      setActionsDisabled(true);
       return;
     }
   }
@@ -79,10 +80,11 @@ async function init() {
   // If a full-page capture is already running on this tab, show its progress.
   const status = await send({ type: 'GET_STATUS', tabId: tab.id });
   if (status.ok && status.job) showProgress(status.job.percent, status.job.text);
+  else setActionsDisabled(false);
 }
 
 btnArea.addEventListener('click', async () => {
-  setCardsDisabled(true);
+  setActionsDisabled(true);
   notice.hidden = true;
   const res = await send({ type: 'START_AREA', tabId: tab.id });
   if (res.ok) {
@@ -90,18 +92,18 @@ btnArea.addEventListener('click', async () => {
     return;
   }
   showNotice(res.error.message);
-  setCardsDisabled(false);
+  setActionsDisabled(false);
 });
 
 btnFull.addEventListener('click', async () => {
-  setCardsDisabled(true);
+  setActionsDisabled(true);
   notice.hidden = true;
   showProgress(0, 'Starting…');
   const res = await send({ type: 'START_FULLPAGE', tabId: tab.id });
   if (!res.ok) {
     showActions();
     showNotice(res.error.message);
-    setCardsDisabled(false);
+    setActionsDisabled(false);
   }
 });
 
@@ -119,7 +121,7 @@ chrome.runtime.onMessage.addListener((msg) => {
     window.close();
   } else if (msg.type === 'JOB_FAILED') {
     showActions();
-    setCardsDisabled(false);
+    setActionsDisabled(false);
     if (msg.error && msg.error.code !== 'CANCELLED') showNotice(msg.error.message);
   }
 });

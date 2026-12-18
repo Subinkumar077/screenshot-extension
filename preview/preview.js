@@ -21,8 +21,11 @@ const els = {
   emptyTitle: $('empty-title'),
   emptyText: $('empty-text'),
   shot: $('shot'),
-  zoom: $('btn-zoom'),
-  zoomLabel: $('zoom-label'),
+  stage: $('stage'),
+  zoom: $('zoom'),
+  level: $('zoom-level'),
+  minus: $('zoom-out'),
+  plus: $('zoom-in'),
   copy: $('btn-copy'),
   save: $('btn-save'),
   search: $('btn-search'),
@@ -34,8 +37,9 @@ const els = {
 
 let record = null;
 let objectUrl = null;
-let fitClass = 'fit';
-let actualSize = false;
+let preferredFit = 'fit';
+let scale = 1;
+let level = 'fit';
 
 // ---------------------------------------------------------------- helpers
 
@@ -83,17 +87,6 @@ function setBusy(btn, busy, busyLabel) {
   }
 }
 
-function flashDone(btn, text) {
-  const label = btn.querySelector('.label');
-  const original = btn.dataset.label || label.textContent;
-  btn.classList.add('done');
-  label.textContent = text;
-  setTimeout(() => {
-    btn.classList.remove('done');
-    label.textContent = original;
-  }, 1800);
-}
-
 function showEmpty(title, text) {
   els.loading.hidden = true;
   els.shot.hidden = true;
@@ -105,16 +98,55 @@ function showEmpty(title, text) {
 
 // ---------------------------------------------------------------- zoom
 
-function applyZoom() {
-  els.shot.classList.remove('fit', 'fit-width', 'actual');
-  els.shot.classList.add(actualSize ? 'actual' : fitClass);
-  els.zoomLabel.textContent = actualSize ? (record.kind === 'fullpage' ? 'Fit width' : 'Fit') : '100%';
-}
+const steps = [...els.level.options].map(option => Number(option.value)).filter(Number.isFinite);
 
-function toggleZoom() {
-  actualSize = !actualSize;
-  applyZoom();
+// Never let flexbox shrink the bitmap in actual-size mode. Scale the image
+// itself, keeping the point under the cursor (or viewport centre) in place.
+function applyZoom(next, pointer = null, initial = false) {
+  if (!record || els.shot.hidden) return;
+  const { stage, shot } = els;
+  const before = shot.getBoundingClientRect();
+  const bounds = stage.getBoundingClientRect();
+  const x = pointer?.clientX ?? (bounds.left + bounds.width / 2);
+  const y = pointer?.clientY ?? (bounds.top + bounds.height / 2);
+  const fraction = (p, start, length) => Math.min(1, Math.max(0, (p - start) / length));
+  const fx = fraction(x, before.left, before.width);
+  const fy = fraction(y, before.top, before.height);
+  const pad = parseFloat(getComputedStyle(stage).paddingLeft) * 2;
+  const fitWidth = Math.max(1, stage.clientWidth - pad) / record.width;
+  const fitHeight = Math.max(1, stage.clientHeight - pad) / record.height;
+  level = next;
+  if (next === 'width' || next === 'fit') preferredFit = next;
+  scale = next === 'width' ? fitWidth : next === 'fit' ? Math.min(fitWidth, fitHeight, 1) : Number(next);
+  shot.style.width = Math.max(1, record.width * scale) + 'px';
+  shot.classList.toggle('reduced', scale >= 1 && next !== 'width' && next !== 'fit');
+  els.level.value = next;
+  els.minus.disabled = scale <= steps[0];
+  els.plus.disabled = scale >= steps.at(-1);
+  const after = shot.getBoundingClientRect();
+  if (!initial && next !== 'fit') {
+    stage.scrollLeft += after.left + fx * after.width - x;
+    stage.scrollTop += after.top + fy * after.height - y;
+  } else {
+    stage.scrollTop = stage.scrollLeft = 0;
+  }
 }
+function stepZoom(direction) {
+  const next = direction > 0 ? steps.find(s => s > scale + 0.00001)
+    : steps.slice().reverse().find(s => s < scale - 0.00001);
+  if (next) applyZoom(String(next));
+}
+els.minus.addEventListener('click', () => stepZoom(-1));
+els.plus.addEventListener('click', () => stepZoom(1));
+els.level.addEventListener('change', () => applyZoom(els.level.value));
+els.shot.addEventListener('click', e => {
+  const fitted = level === 'fit' || level === 'width';
+  const next = fitted ? (scale < 0.999 ? '1' : '2') : (scale < 1 ? '1' : preferredFit);
+  applyZoom(next, e);
+});
+new ResizeObserver(() => {
+  if (level === 'fit' || level === 'width') applyZoom(level);
+}).observe(els.stage);
 
 // ---------------------------------------------------------------- actions
 
@@ -124,7 +156,6 @@ async function onCopy() {
   try {
     await copyImageBlob(record.blob);
     setBusy(els.copy, false);
-    flashDone(els.copy, 'Copied!');
     toast('Image copied to the clipboard.', { type: 'success' });
   } catch (e) {
     setBusy(els.copy, false);
@@ -137,10 +168,9 @@ async function onSave() {
   setBusy(els.save, true, 'Saving…');
   try {
     const filename = buildFilename({ kind: record.kind, host: record.host });
-    await downloadBlob(record.blob, filename);
+    const completed = await downloadBlob(record.blob, filename);
     setBusy(els.save, false);
-    flashDone(els.save, 'Saved!');
-    toast(`Saved as ${filename}`, { type: 'success', duration: 4500 });
+    toast(completed ? 'PNG saved' : 'Download started', { type: 'success' });
   } catch (e) {
     setBusy(els.save, false);
     toast(e.message, { type: 'error', duration: 6000 });
@@ -181,6 +211,7 @@ function onSearch() {
   if (hasLensConsent()) {
     runVisualSearch();
   } else {
+    els.consent.returnValue = '';
     els.consent.showModal();
   }
 }
@@ -233,7 +264,7 @@ async function init() {
   }
 
   objectUrl = URL.createObjectURL(record.blob);
-  fitClass = record.kind === 'fullpage' ? 'fit-width' : 'fit';
+  preferredFit = record.kind === 'fullpage' ? 'width' : 'fit';
 
   els.shot.addEventListener(
     'load',
@@ -241,7 +272,7 @@ async function init() {
       els.loading.hidden = true;
       els.shot.hidden = false;
       els.zoom.hidden = false;
-      applyZoom();
+      applyZoom(preferredFit, null, true);
       els.copy.disabled = false;
       els.save.disabled = false;
       els.search.disabled = false;
@@ -277,13 +308,13 @@ els.copy.addEventListener('click', onCopy);
 els.save.addEventListener('click', onSave);
 els.search.addEventListener('click', onSearch);
 els.close.addEventListener('click', onClose);
-els.zoom.addEventListener('click', toggleZoom);
-els.shot.addEventListener('click', () => {
-  if (!els.shot.hidden) toggleZoom();
-});
-
 document.addEventListener('keydown', (e) => {
   if (els.consent.open) return;
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && ['+', '=', '-'].includes(e.key) && !els.zoom.hidden) {
+    e.preventDefault();
+    stepZoom(e.key === '-' ? -1 : 1);
+    return;
+  }
   const mod = e.ctrlKey || e.metaKey;
   if (mod && e.key.toLowerCase() === 's') {
     e.preventDefault();

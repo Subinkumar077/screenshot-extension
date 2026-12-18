@@ -82,7 +82,6 @@ t('filename has date+time and is filesystem-safe', () => {
   assert.equal(f, 'Snapshot_full-page_ex-ample.com-..-x_2026-11-06_09-18-33.png');
   assert.ok(!/[\\/:*?"<>|]/.test(f));
 });
-console.log(`\n${n} tests passed`);
 
 // ---- pixel-level stitching simulation (mirrors fullpage.js drawSlice math) ----
 t('simulated stitch reproduces every row exactly (DPR/zoom variants, incl. last-frame clamp)', () => {
@@ -106,4 +105,45 @@ t('simulated stitch reproduces every row exactly (DPR/zoom variants, incl. last-
     }
   }
 });
-console.log(`${n} tests passed (with simulation)`);
+
+t('fractional zoom uses the display ratio when the CSS viewport rounds', () => {
+  // 175% zoom on a 1366px window results in innerWidth=781, or 1366.75 screen units.
+  const r = cropRectToBitmap({ x: 1010, y: 20, w: 300, h: 210 }, 1366.75, 767.75, 1366, 768, 1);
+  assert.deepEqual(r, { sx: 1010, sy: 20, sw: 300, sh: 210 });
+  assert.equal(measureScale(1366, 781, 1.75), 1.75);
+});
+
+t('crop measures fallback scale for a browser delivering fewer pixels', () => {
+  const r = cropRectToBitmap({ x: 100, y: 100, w: 95, h: 160 }, 1366, 768, 1366, 768, 2);
+  assert.deepEqual(r, { sx: 100, sy: 100, sw: 95, sh: 160 });
+});
+
+t('screen-space box stays fixed across page zoom and pinch combinations', () => {
+  for (const z of [0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4, 5]) {
+    for (const d of [1, 1.25, 1.5, 2]) {
+      for (const pinch of [1, 1.5, 2]) {
+        const factor = z * pinch;
+        const left = 72 / factor + 3.5;
+        const top = 96 / factor + 8;
+        const r = { x: (left - 3.5) * factor, y: (top - 8) * factor, w: 320, h: 200 };
+        const actual = cropRectToBitmap(r, Math.round(1440/z)*z, Math.round(900/z)*z, 1440*d, 900*d, d);
+        assert.deepEqual(actual, { sx: 72*d, sy: 96*d, sw: 320*d, sh: 200*d });
+      }
+    }
+  }
+});
+
+t('measured scroll limit locates the final physical row at fractional zoom', () => {
+  const plan = planFullPage({ totalHeight: 4250, vh: 439, nativeScale: 1.75,
+    bmpW: 1366, bmpH: 768, maxScrollY: 6669 / 1.75 });
+  assert.equal(plan.frames.at(-1), 6669 / 1.75);
+  assert.equal(plan.canvasH, 6669 + 768);
+});
+
+t('a single frame has the exact bitmap height regardless of CSS rounding', () => {
+  const plan = planFullPage({ totalHeight: 411, vh: 411, nativeScale: 2.5,
+    bmpW: 1522, bmpH: 1027, maxScrollY: 0 });
+  assert.deepEqual(plan.frames, [0]);
+  assert.equal(plan.canvasH, 1027);
+});
+console.log(n + ' tests passed');

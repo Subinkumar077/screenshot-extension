@@ -5,6 +5,7 @@
 (() => {
   'use strict';
 
+  window.__sxCleanup?.();
   const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -43,8 +44,7 @@
       scrollX: window.scrollX,
       scrollY: window.scrollY,
       dpr: window.devicePixelRatio || 1,
-      title: document.title,
-      url: location.href,
+      pinch: window.visualViewport?.scale || 1,
     };
   }
 
@@ -109,7 +109,7 @@
       const style = document.createElement('style');
       style.setAttribute('data-snapshot-ext', '1');
       style.textContent =
-        'html{scroll-behavior:auto !important;scrollbar-width:none !important}' +
+        'html,body{scroll-behavior:auto !important;scroll-snap-type:none !important;scrollbar-width:none !important}' +
         'html::-webkit-scrollbar,body::-webkit-scrollbar{display:none !important;width:0 !important;height:0 !important}';
       (document.head || document.documentElement).appendChild(style);
       state.style = style;
@@ -162,17 +162,25 @@
         }
         y += Math.round(window.innerHeight * 0.85);
       }
+      // scrollHeight and innerHeight are rounded CSS values. Read the real
+      // clamped maximum to locate the final physical row at fractional zoom.
+      window.scrollTo(window.scrollX, totalHeight());
+      await settle();
+      const maxScrollY = window.scrollY;
       window.scrollTo(window.scrollX, 0);
       await settle();
       const m = metrics();
+      m.maxScrollY = maxScrollY;
       m.stillGrowing = stillGrowing;
       return m;
     },
 
+    metrics,
+
     async scrollTo(y) {
-      window.scrollTo(window.scrollX, Math.max(0, Math.round(y)));
+      window.scrollTo(window.scrollX, Math.max(0, y));
       await settle();
-      return { scrollY: window.scrollY, totalHeight: totalHeight() };
+      return metrics();
     },
 
     /**
@@ -203,7 +211,8 @@
       state.lazy = [];
       if (state.style && state.style.parentNode) state.style.parentNode.removeChild(state.style);
       state.style = null;
-      window.scrollTo(state.startX, state.startY);
+      window.scrollTo({ left: state.startX, top: state.startY, behavior: "instant" });
+      delete window.__snapAgent;
       state.candidates = [];
       return true;
     },

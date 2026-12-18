@@ -1,88 +1,84 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Snapshot preview</title>
-    <link rel="icon" href="../assets/icons/icon32.png" />
-    <link rel="stylesheet" href="../assets/theme.css" />
-    <link rel="stylesheet" href="preview.css" />
-  </head>
-  <body>
-    <header class="bar">
-      <div class="brand">
-        <img src="../assets/icons/icon32.png" alt="" width="26" height="26" />
-        <span>Snapshot</span>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Snapshot preview</title>
+  <link rel="icon" href="../assets/icons/icon32.png">
+  <link rel="stylesheet" href="../assets/theme.css">
+  <link rel="stylesheet" href="preview.css">
+</head>
+<body>
+  <header class="bar">
+    <div id="meta" class="meta" hidden>
+      <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M4 16v3a1 1 0 0 0 1 1h3m8 0h3a1 1 0 0 0 1-1v-3"/><circle cx="12" cy="12" r="3"/></svg>
+      <div class="details">
+        <div class="source"><strong id="meta-kind"></strong><span id="meta-host" hidden></span></div>
+        <div class="size"><span id="meta-dims"></span> · <span id="meta-size"></span></div>
       </div>
-
-      <div class="meta" id="meta" hidden>
-        <span class="chip accent" id="meta-kind"></span>
-        <span class="chip" id="meta-dims"></span>
-        <span class="chip" id="meta-size"></span>
-        <span class="chip host" id="meta-host" hidden></span>
-      </div>
-
-      <div class="actions">
-        <button type="button" class="btn" id="btn-copy" disabled title="Copy image to clipboard (Ctrl/Cmd+C)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V6a2 2 0 0 1 2-2h9" /></svg>
-          <span class="label">Copy</span>
-        </button>
-        <button type="button" class="btn btn-primary" id="btn-save" disabled title="Save as PNG (Ctrl/Cmd+S)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11" /><path d="m7 11 5 5 5-5" /><path d="M5 20h14" /></svg>
-          <span class="label">Save PNG</span>
-        </button>
-        <button type="button" class="btn" id="btn-search" disabled hidden title="Search this image with Google Lens">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m20 20-4.2-4.2" /></svg>
-          <span class="label">Visual Search</span>
-        </button>
-        <button type="button" class="btn btn-ghost" id="btn-close" title="Close preview (Esc)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg>
-          <span class="label">Close</span>
-        </button>
-      </div>
-    </header>
-
-    <div class="banner note" id="note" role="status" hidden></div>
-
-    <main class="stage" id="stage">
-      <div class="loading" id="loading" role="status">
-        <div class="spinner" aria-hidden="true"></div>
-        <p>Preparing your screenshot…</p>
-      </div>
-
-      <div class="empty" id="empty" hidden>
-        <h2 id="empty-title">Screenshot not available</h2>
-        <p id="empty-text">Previews are only kept for a short time. Take a new screenshot from the toolbar icon.</p>
-      </div>
-
-      <img id="shot" class="shot fit" alt="Captured screenshot" hidden />
-
-      <button type="button" class="zoom btn" id="btn-zoom" hidden title="Toggle fit / actual size">
-        <span id="zoom-label">100%</span>
+    </div>
+    <div class="zoom" id="zoom" role="group" aria-label="Image zoom" hidden>
+      <button type="button" class="btn square" id="zoom-out" title="Zoom out" aria-label="Zoom out">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg>
       </button>
-    </main>
-
-    <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
-
-    <dialog id="consent" aria-labelledby="consent-title">
-      <form method="dialog" class="dialog">
-        <h2 id="consent-title">Send this image to Google Lens?</h2>
-        <p>
-          Visual Search uploads the screenshot to <strong>Google</strong> (lens.google.com) so it can look for
-          matches. Nothing is sent to anyone else, and nothing is sent until you confirm.
-        </p>
-        <p class="muted">
-          A copy is also placed on your clipboard. If Lens opens without results, press <kbd>Ctrl</kbd>/<kbd>⌘</kbd>+<kbd>V</kbd>
-          on the Lens page.
-        </p>
-        <label class="remember"><input type="checkbox" id="consent-remember" /> Don’t ask again</label>
-        <div class="dialog-actions">
-          <button type="submit" value="cancel" class="btn">Cancel</button>
-          <button type="submit" value="ok" class="btn btn-primary" id="consent-ok">Search with Google</button>
-        </div>
-      </form>
-    </dialog>
-
-    <script type="module" src="preview.js"></script>
-  </body>
+      <select id="zoom-level" aria-label="Zoom level">
+        <option value="width">Fit width</option>
+        <option value="fit">Fit page</option>
+        <option value="0.25">25%</option>
+        <option value="0.5">50%</option>
+        <option value="0.75">75%</option>
+        <option value="1">100%</option>
+        <option value="1.25">125%</option>
+        <option value="1.5">150%</option>
+        <option value="2">200%</option>
+        <option value="3">300%</option>
+        <option value="4">400%</option>
+      </select>
+      <button type="button" class="btn square" id="zoom-in" title="Zoom in" aria-label="Zoom in">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
+      </button>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn" id="btn-search" disabled hidden aria-label="Visual search" title="Visual search with Google Lens">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>
+        <span class="label">Visual search</span>
+      </button>
+      <button type="button" class="btn" id="btn-copy" disabled aria-label="Copy" title="Copy image (Ctrl/Cmd+C)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="5" width="13" height="16" rx="2"/><path d="M15 2H6a2 2 0 0 0-2 2v12"/></svg>
+        <span class="label">Copy</span>
+      </button>
+      <button type="button" class="btn btn-primary" id="btn-save" disabled aria-label="Save PNG" title="Save PNG (Ctrl/Cmd+S)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v3q0 1 1 1h14q1 0 1-1v-3"/></svg>
+        <span class="label">Save PNG</span>
+      </button>
+      <i aria-hidden="true"></i>
+      <button type="button" class="btn square" id="btn-close" aria-label="Close preview" title="Close (Esc)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
+    </div>
+  </header>
+  <div class="banner note" id="note" role="status" hidden></div>
+  <main class="stage" id="stage" tabindex="0" aria-label="Screenshot preview">
+    <div class="loading" id="loading" role="status">Opening screenshot…</div>
+    <div class="empty" id="empty" hidden>
+      <h2 id="empty-title"></h2>
+      <p id="empty-text"></p>
+    </div>
+    <img id="shot" class="shot" alt="Captured screenshot" draggable="false" hidden>
+  </main>
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <dialog id="consent" aria-labelledby="consent-title">
+    <form method="dialog" class="dialog">
+      <h2 id="consent-title">Search with Google Lens?</h2>
+      <p>This sends the selected image to Google Lens. Check the screenshot for private details before you continue.</p>
+      <p class="muted">Snapshot also tries to copy the image so you can paste it into Lens if the upload fails.</p>
+      <label><input type="checkbox" id="consent-remember"> Don’t ask again</label>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn">Cancel</button>
+        <button type="submit" value="ok" class="btn btn-primary">Send to Google</button>
+      </div>
+    </form>
+  </dialog>
+  <script type="module" src="preview.js"></script>
+</body>
 </html>

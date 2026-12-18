@@ -40,15 +40,25 @@ export async function downloadBlob(blob, filename) {
   }
 
   try {
+    return await downloadPngUrl(url, filename);
+  } finally {
+    revokeLater(5000);
+  }
+}
+
+// Works in both the preview and the service worker. The latter cannot create
+// object URLs, so area captures pass a locally encoded PNG data URL instead.
+export async function downloadPngUrl(url, filename) {
+  try {
     const id = await chrome.downloads.download({ url, filename, saveAs: false, conflictAction: 'uniquify' });
     if (id === undefined) throw new Error('The browser did not start the download.');
 
-    await new Promise((resolve, reject) => {
-      const timeout = setTimeout(done, 20000); // very large files: assume it is in progress
-      function done(err) {
+    return await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => done(null, false), 15000);
+      function done(err, completed = true) {
         clearTimeout(timeout);
         chrome.downloads.onChanged.removeListener(onChanged);
-        err ? reject(err) : resolve();
+        err ? reject(err) : resolve(completed);
       }
       function onChanged(delta) {
         if (delta.id !== id || !delta.state) return;
@@ -72,7 +82,5 @@ export async function downloadBlob(blob, filename) {
       throw new Error('The browser rejected the file name. Try again.');
     }
     throw new Error(msg || 'The download failed.');
-  } finally {
-    revokeLater(5000);
   }
 }

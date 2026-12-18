@@ -2,8 +2,8 @@
   "manifest_version": 3,
   "name": "Snapshot – Area & Full-Page Screenshots",
   "short_name": "Snapshot",
-  "version": "1.0.0",
-  "description": "Capture any area or the entire page, then copy, save as PNG, or search with Google Lens. Everything is processed locally.",
+  "version": "1.1.0",
+  "description": "Copy or save a selected area directly on the page. Preview full-page screenshots and save them as PNGs.",
   "minimum_chrome_version": "105",
   "icons": {
     "16": "assets/icons/icon16.png",

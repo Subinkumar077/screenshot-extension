@@ -78,6 +78,9 @@ export async function captureFullPage(tab, { onProgress, abortReason }) {
     injected = true;
 
     const prepared = await agent(tabId, 'prepare');
+    if (Math.abs(prepared.pinch - 1) > 0.001) {
+      throw new ShotError(ErrorCode.CAPTURE_FAILED, 'Reset pinch zoom for a full page, or use Capture area. Normal browser zoom is supported.');
+    }
     if (prepared.innerScroller) {
       notes.push(
         'This page scrolls inside an inner container, so only the visible part could be captured. ' +
@@ -85,9 +88,12 @@ export async function captureFullPage(tab, { onProgress, abortReason }) {
       );
     }
 
-    onProgress(6, 'Loading images and lazy content…');
+    onProgress(6, 'Loading page content…');
     await guard();
     const warmed = await agent(tabId, 'warmUp', { maxMs: 10000 });
+    if (warmed.dpr !== prepared.dpr || Math.abs(warmed.pinch - 1) > 0.001) {
+      throw new ShotError(ErrorCode.CAPTURE_FAILED, 'Zoom changed during capture. Try again at your new zoom level.');
+    }
     if (warmed.stillGrowing) {
       notes.push('This page keeps loading more content as you scroll. The capture covers what had loaded so far.');
     }
@@ -95,21 +101,37 @@ export async function captureFullPage(tab, { onProgress, abortReason }) {
     const vw = warmed.vw;
     const vh = warmed.vh;
 
+    // A resize can leave the PNG dimensions unchanged while changing the
+    // number of CSS pixels in a slice. Verify both before and after each shot.
+    const viewChanged = () => new ShotError(ErrorCode.CAPTURE_FAILED,
+      'The page moved or zoom changed. Keep the view steady during a full-page capture and try again.');
+    const captureFrame = async expectedY => {
+      const check = async () => {
+        await guard();
+        const m = await agent(tabId, 'metrics');
+        if (m.vw !== vw || m.vh !== vh || m.dpr !== warmed.dpr ||
+            Math.abs(m.pinch - 1) > 0.001 || Math.abs(m.scrollY - expectedY) > 0.05 ||
+            Math.abs(m.scrollX - warmed.scrollX) > 0.05) throw viewChanged();
+      };
+      return dataUrlToBitmap(await captureVisibleTab(tab.windowId, check));
+    };
+
     // First slice (scrollY = 0) with every element visible.
     onProgress(20, 'Capturing…');
     await guard();
     await agent(tabId, 'scrollTo', 0);
     await agent(tabId, 'applyFixedPolicy', true);
     await guard();
-    const first = await dataUrlToBitmap(await captureVisibleTab(tab.windowId));
+    const first = await captureFrame(0);
+    const frameHeight = first.height;
 
     let canvas;
     let ctx;
     let plan;
     let nativeScale;
     try {
-      nativeScale = measureScale(first.width, vw);
-      plan = planFullPage({ totalHeight, vw, vh, nativeScale, bmpW: first.width });
+      nativeScale = measureScale(first.width, vw, warmed.dpr, Math.max(1, warmed.dpr));
+      plan = planFullPage({ totalHeight, vh, nativeScale, bmpW: first.width, bmpH: frameHeight, maxScrollY: warmed.maxScrollY });
       if (plan.downscaled) {
         notes.push(
           `The page is very large, so the image was scaled to ${Math.round(plan.outScale * 100)}% to fit browser limits.`
@@ -133,14 +155,10 @@ export async function captureFullPage(tab, { onProgress, abortReason }) {
       const { scrollY } = await agent(tabId, 'scrollTo', plan.frames[i]);
       await agent(tabId, 'applyFixedPolicy', false);
       await guard();
-      const bmp = await dataUrlToBitmap(await captureVisibleTab(tab.windowId));
+      if (Math.abs(scrollY - plan.frames[i]) * nativeScale > 1.1) throw viewChanged();
+      const bmp = await captureFrame(scrollY);
       try {
-        if (Math.abs(bmp.width / vw - nativeScale) > 0.02) {
-          throw new ShotError(
-            ErrorCode.CAPTURE_FAILED,
-            'The zoom level or window size changed during the capture. Please try again without resizing.'
-          );
-        }
+        if (bmp.width !== plan.nativeW || bmp.height !== frameHeight) throw viewChanged();
         drawSlice(ctx, bmp, scrollY, nativeScale, plan.outScale);
       } finally {
         bmp.close();
@@ -148,11 +166,12 @@ export async function captureFullPage(tab, { onProgress, abortReason }) {
     }
 
     await guard();
-    onProgress(93, 'Stitching and encoding PNG…');
+    onProgress(93, 'Finishing PNG…');
     const blob = await canvasToPngBlob(canvas);
     // Drop the large pixel buffer right away.
     canvas.width = 1;
     canvas.height = 1;
+    await guard();
 
     onProgress(98, 'Opening preview…');
     return { blob, width: plan.canvasW, height: plan.canvasH, note: notes.join(' ') };

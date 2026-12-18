@@ -1,333 +1,367 @@
-// Area-selection overlay. Injected on demand by the service worker (never
-// declared in the manifest, so it does not run on pages the user did not ask about).
-// The overlay lives in a closed shadow root and is fully removed before the
-// screenshot is taken, so it can never appear in the result.
+// Injected on demand in the extension's isolated world.
 (() => {
   'use strict';
+  window.__sxCleanup?.();
+  const { cssText, zoom } = window.__sxConfig;
+  delete window.__sxConfig;
 
-  if (typeof window.__sxCleanup === 'function') {
-    try {
-      window.__sxCleanup();
-    } catch (_) {
-      /* previous instance already gone */
-    }
+  // A selection lives in screen coordinates. Keeping it in page CSS pixels
+  // makes it jump when Ctrl +/- changes the layout under the cursor.
+  const screenRatio = (window.devicePixelRatio || 1) / (zoom || 1);
+  const vv = window.visualViewport;
+  const MIN = 8;
+  const clamp = (n, min, max) => Math.max(min, Math.min(n, max));
+  const controller = new AbortController();
+  const { signal } = controller;
+  const previousFocus = document.activeElement;
+  const listen = (target, type, listener, options = {}) =>
+    target?.addEventListener(type, listener, { ...options, signal });
+
+  function el(tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text) node.textContent = text;
+    return node;
+  }
+  function icon(d) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    const path = document.createElementNS(ns, 'path');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    path.setAttribute('d', d);
+    svg.append(path);
+    return svg;
+  }
+  function button(text, title, d) {
+    const node = el('button', 'action');
+    node.type = 'button';
+    node.title = title;
+    node.setAttribute('aria-label', text);
+    node.append(icon(d), el('span', '', text));
+    return node;
   }
 
-  const MIN_SIZE = 8;
-  const CSS = typeof window.__SX_CSS === 'string' ? window.__SX_CSS : '';
-  try {
-    delete window.__SX_CSS;
-  } catch (_) {
-    window.__SX_CSS = undefined;
-  }
-
-  const startScrollX = window.scrollX;
-  const startScrollY = window.scrollY;
-
-  // ---------- DOM ----------
-  const host = document.createElement('div');
-  host.setAttribute('data-snapshot-ext', 'overlay');
-  host.style.cssText = 'all:initial;position:fixed;top:0;left:0;width:0;height:0;z-index:2147483647;';
+  const host = el('div');
+  host.dataset.snapshotExt = 'overlay';
+  host.style.cssText = 'all:initial!important;position:fixed!important;inset:0 auto auto 0!important;' +
+    'width:0!important;height:0!important;z-index:2147483647!important;direction:ltr!important;';
   const root = host.attachShadow({ mode: 'closed' });
-
-  const style = document.createElement('style');
-  style.textContent = CSS;
-  root.appendChild(style);
-
-  const el = (tag, cls, text) => {
-    const n = document.createElement(tag);
-    if (cls) n.className = cls;
-    if (text) n.textContent = text;
-    return n;
-  };
-
-  const layer = el('div', 'sx-layer');
+  const layer = el('div', 'layer');
+  layer.setAttribute('role', 'dialog');
+  layer.setAttribute('aria-label', 'Screenshot selection. Drag to select. Escape closes. P opens preview and visual search.');
   layer.tabIndex = -1;
-
-  const hint = el('div', 'sx-hint');
-  hint.append('Drag to select an area · ');
-  const kbd = el('kbd', '', 'Esc');
-  hint.append(kbd, ' to cancel');
-
-  const sel = el('div', 'sx-sel');
-  sel.hidden = true;
-  const dims = el('div', 'sx-dims');
-  sel.appendChild(dims);
-  for (const h of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
-    const handle = el('div', 'sx-handle');
-    handle.dataset.h = h;
-    sel.appendChild(handle);
+  const hint = el('div', 'hint');
+  hint.append(icon('M8 4H5q-1 0-1 1v3m12-4h3q1 0 1 1v3M4 16v3q0 1 1 1h3m8 0h3q1 0 1-1v-3M9 12h6m-3-3v6'),
+    el('span', '', 'Drag to select an area'), el('kbd', '', 'Esc'));
+  const selection = el('div', 'selection');
+  selection.title = 'Drag to move · P for preview and visual search';
+  const dims = el('div', 'dimensions');
+  for (const dir of ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w']) {
+    const handle = el('div', 'handle ' + dir);
+    handle.dataset.dir = dir;
+    selection.append(handle);
+  }
+  const toolbar = el('div', 'toolbar');
+  toolbar.setAttribute('role', 'group');
+  toolbar.setAttribute('aria-label', 'Screenshot actions');
+  const copy = button('Copy', 'Copy image (Ctrl+C or Enter)',
+    'M9 5h9a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Zm6-3H6a2 2 0 0 0-2 2v12');
+  const save = button('Save', 'Save PNG (Ctrl+S)',
+    'M12 3v12m-5-5 5 5 5-5M4 16v3q0 1 1 1h14q1 0 1-1v-3');
+  toolbar.append(copy, save);
+  const notice = el('div', 'notice');
+  notice.setAttribute('role', 'status');
+  notice.hidden = true;
+  layer.append(hint, selection, dims, toolbar, notice);
+  root.append(el('style', '', cssText), layer);
+  document.documentElement.append(host);
+  // The top layer avoids being clipped or scaled by a transformed website.
+  if (layer.showPopover) {
+    layer.setAttribute('popover', 'manual');
+    layer.showPopover();
   }
 
-  const toolbar = el('div', 'sx-toolbar');
-  toolbar.hidden = true;
-  const btnCancel = el('button', 'sx-btn', 'Cancel');
-  btnCancel.type = 'button';
-  const btnCapture = el('button', 'sx-btn primary', 'Capture');
-  btnCapture.type = 'button';
-  toolbar.append(btnCancel, btnCapture);
-
-  const toast = el('div', 'sx-toast');
-  toast.hidden = true;
-  toast.setAttribute('role', 'alert');
-
-  layer.append(hint, sel, toolbar, toast);
-  root.appendChild(layer);
-  document.documentElement.appendChild(host);
-  layer.focus({ preventScroll: true });
-
-  // ---------- State ----------
-  let rect = null; // {x1,y1,x2,y2} in viewport CSS px
-  let mode = 'none'; // none | draw | move | resize
-  let dragStart = null;
-  let startRect = null;
-  let resizeDir = '';
-  let capturing = false;
-  let toastTimer = 0;
-
-  const vw = () => window.innerWidth;
-  const vh = () => window.innerHeight;
-  const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
-
-  const norm = (r) => ({
-    x: Math.min(r.x1, r.x2),
-    y: Math.min(r.y1, r.y2),
-    w: Math.abs(r.x2 - r.x1),
-    h: Math.abs(r.y2 - r.y1),
+  let rect = null;
+  let drag = null;
+  let viewport;
+  let pending = null;
+  let timer;
+  const edges = r => ({
+    x1: Math.min(r.x1, r.x2), y1: Math.min(r.y1, r.y2),
+    x2: Math.max(r.x1, r.x2), y2: Math.max(r.y1, r.y2),
   });
-
-  function showToast(message) {
-    clearTimeout(toastTimer);
-    toast.textContent = message;
-    toast.hidden = false;
-    toastTimer = setTimeout(() => {
-      toast.hidden = true;
-    }, 4500);
+  function measure() {
+    const pageZoom = (window.devicePixelRatio || 1) / screenRatio;
+    const scale = pageZoom * (vv?.scale || 1);
+    return {
+      scale, left: vv?.offsetLeft || 0, top: vv?.offsetTop || 0,
+      // VisualViewport excludes scrollbars. The captured bitmap includes them.
+      width: (vv?.width || innerWidth) * scale,
+      height: (vv?.height || innerHeight) * scale,
+      vw: innerWidth * pageZoom, vh: innerHeight * pageZoom,
+      scrollX, scrollY,
+    };
+  }
+  function sameView(a, b) {
+    return Object.keys(a).every(k => Math.abs(a[k] - b[k]) < 0.001);
+  }
+  function syncView() {
+    const v = measure();
+    if (viewport && sameView(viewport, v)) return;
+    viewport = v;
+    Object.assign(layer.style, {
+      left: v.left + 'px', top: v.top + 'px',
+      width: v.width + 'px', height: v.height + 'px',
+      transform: 'scale(' + (1 / v.scale) + ')',
+    });
+    layer.style.setProperty('--spread', Math.max(v.width, v.height) + 'px');
+    layer.classList.toggle('compact', v.width < 202);
+    if (rect) {
+      const r = edges(rect);
+      r.x2 = Math.min(r.x2, v.width);
+      r.y2 = Math.min(r.y2, v.height);
+      if (drag) endPointer();
+      rect = r.x2 - r.x1 >= MIN && r.y2 - r.y1 >= MIN ? r : null;
+    }
+    render();
   }
 
   function render() {
-    if (!rect) {
-      sel.hidden = true;
-      toolbar.hidden = true;
-      layer.classList.remove('has-sel');
-      return;
-    }
-    const n = norm(rect);
-    layer.classList.add('has-sel');
-    sel.hidden = false;
-    sel.style.left = n.x + 'px';
-    sel.style.top = n.y + 'px';
-    sel.style.width = n.w + 'px';
-    sel.style.height = n.h + 'px';
-
-    dims.textContent = `${Math.round(n.w)} × ${Math.round(n.h)}`;
-    dims.classList.toggle('inside', n.y < 38);
-
-    if (mode === 'none') {
-      toolbar.hidden = false;
-      const tbW = toolbar.offsetWidth || 180;
-      const tbH = toolbar.offsetHeight || 46;
-      let tx = n.x + n.w - tbW;
-      tx = clamp(tx, 8, Math.max(8, vw() - tbW - 8));
-      let ty = n.y + n.h + 10;
-      if (ty + tbH > vh() - 6) ty = n.y - tbH - 10;
-      if (ty < 6) ty = clamp(n.y + n.h - tbH - 10, 6, vh() - tbH - 6);
+    layer.classList.toggle('selecting', !!rect);
+    hint.hidden = !!rect;
+    selection.hidden = dims.hidden = !rect;
+    toolbar.hidden = !rect || !!drag;
+    if (!rect) return;
+    const { x1, x2, y1, y2 } = edges(rect);
+    const { width, height } = viewport;
+    Object.assign(selection.style, {
+      left: x1 + 'px', top: y1 + 'px', width: x2 - x1 + 'px', height: y2 - y1 + 'px',
+    });
+    const px = n => Math.round(n * screenRatio);
+    dims.textContent = (px(x2) - px(x1)) + ' × ' + (px(y2) - px(y1));
+    dims.style.left = clamp(x1, 5, width - dims.offsetWidth - 5) + 'px';
+    let dy = y1 >= 36 ? y1 - 34 : Math.min(height - 26, y1 + 9);
+    if (!drag) {
+      const w = toolbar.offsetWidth, h = toolbar.offsetHeight;
+      const tx = clamp(x2 - w, 6, width - w - 6);
+      let ty = y2 + 12;
+      if (ty + h > height - 6) ty = y1 >= h + 18 ? y1 - h - 12 : y2 - h - 12;
+      ty = clamp(ty, 6, height - h - 6);
       toolbar.style.left = tx + 'px';
       toolbar.style.top = ty + 'px';
-    } else {
-      toolbar.hidden = true;
+      if (dy + 24 > ty && dy < ty + h) dy = y1 + 10;
+      if (dy + 24 > ty && dy < ty + h) dims.hidden = true;
     }
+    dims.style.top = dy + 'px';
   }
 
-  // ---------- Pointer handling ----------
   function point(e) {
-    return { x: clamp(e.clientX, 0, vw()), y: clamp(e.clientY, 0, vh()) };
-  }
-
-  function inside(p, n) {
-    return p.x >= n.x && p.x <= n.x + n.w && p.y >= n.y && p.y <= n.y + n.h;
-  }
-
-  layer.addEventListener('pointerdown', (e) => {
-    if (capturing || e.button !== 0) return;
-    if (toolbar.contains(e.target) || e.composedPath().includes(toolbar)) return;
-    e.preventDefault();
-    const p = point(e);
-    const path = e.composedPath();
-    const handle = path.find((n) => n.classList && n.classList.contains('sx-handle'));
-
-    if (rect && handle) {
-      mode = 'resize';
-      resizeDir = handle.dataset.h;
-    } else if (rect && inside(p, norm(rect))) {
-      mode = 'move';
-    } else {
-      mode = 'draw';
-      rect = { x1: p.x, y1: p.y, x2: p.x, y2: p.y };
-    }
-    dragStart = p;
-    startRect = { ...rect };
-    layer.setPointerCapture(e.pointerId);
-    toast.hidden = true;
-    render();
-  });
-
-  layer.addEventListener('pointermove', (e) => {
-    if (mode === 'none' || !rect) return;
-    const p = point(e);
-    if (mode === 'draw') {
-      rect.x2 = p.x;
-      rect.y2 = p.y;
-    } else if (mode === 'move') {
-      const n = norm(startRect);
-      const dx = clamp(p.x - dragStart.x, -n.x, vw() - (n.x + n.w));
-      const dy = clamp(p.y - dragStart.y, -n.y, vh() - (n.y + n.h));
-      rect = { x1: startRect.x1 + dx, x2: startRect.x2 + dx, y1: startRect.y1 + dy, y2: startRect.y2 + dy };
-    } else if (mode === 'resize') {
-      if (resizeDir.includes('w')) rect.x1 = p.x;
-      if (resizeDir.includes('e')) rect.x2 = p.x;
-      if (resizeDir.includes('n')) rect.y1 = p.y;
-      if (resizeDir.includes('s')) rect.y2 = p.y;
-    }
-    render();
-  });
-
-  function endDrag(e) {
-    if (mode === 'none') return;
-    const wasDraw = mode === 'draw';
-    mode = 'none';
-    try {
-      layer.releasePointerCapture(e.pointerId);
-    } catch (_) {
-      /* not captured */
-    }
-    if (!rect) return;
-    const n = norm(rect);
-    rect = { x1: n.x, y1: n.y, x2: n.x + n.w, y2: n.y + n.h };
-    if (n.w < MIN_SIZE || n.h < MIN_SIZE) {
-      rect = null;
-      if (wasDraw && (n.w > 1 || n.h > 1)) showToast('That selection is too small. Drag a larger area.');
-    }
-    render();
-  }
-  layer.addEventListener('pointerup', endDrag);
-  layer.addEventListener('pointercancel', endDrag);
-
-  btnCancel.addEventListener('click', (e) => {
-    e.stopPropagation();
-    cleanup();
-  });
-  btnCapture.addEventListener('click', (e) => {
-    e.stopPropagation();
-    doCapture();
-  });
-
-  // ---------- Keyboard / scroll lock ----------
-  // The screenshot is taken from the current viewport, so the page must not
-  // scroll between "select" and "capture".
-  const SCROLL_KEYS = new Set([' ', 'PageUp', 'PageDown', 'Home', 'End', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
-
-  function onKeyDown(e) {
-    if (capturing) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      cleanup();
-    } else if (e.key === 'Enter' && rect && mode === 'none') {
-      e.preventDefault();
-      e.stopPropagation();
-      doCapture();
-    } else if (SCROLL_KEYS.has(e.key)) {
-      e.preventDefault();
-    }
-  }
-  const blockWheel = (e) => e.preventDefault();
-  const restoreScroll = () => {
-    if (window.scrollX !== startScrollX || window.scrollY !== startScrollY) {
-      window.scrollTo(startScrollX, startScrollY);
-    }
-  };
-  const onResize = () => {
-    if (!rect) return;
-    const w = vw();
-    const h = vh();
-    rect = {
-      x1: clamp(rect.x1, 0, w),
-      x2: clamp(rect.x2, 0, w),
-      y1: clamp(rect.y1, 0, h),
-      y2: clamp(rect.y2, 0, h),
+    const box = layer.getBoundingClientRect();
+    return {
+      x: clamp((e.clientX - box.left) * viewport.scale, 0, viewport.width),
+      y: clamp((e.clientY - box.top) * viewport.scale, 0, viewport.height),
     };
-    const n = norm(rect);
-    if (n.w < MIN_SIZE || n.h < MIN_SIZE) rect = null;
-    render();
-  };
-
-  window.addEventListener('keydown', onKeyDown, true);
-  window.addEventListener('wheel', blockWheel, { passive: false, capture: true });
-  window.addEventListener('touchmove', blockWheel, { passive: false, capture: true });
-  window.addEventListener('scroll', restoreScroll, true);
-  window.addEventListener('resize', onResize);
-
-  // ---------- Capture ----------
-  const nextFrames = () =>
-    new Promise((resolve) => {
-      const done = () => setTimeout(resolve, 80);
-      requestAnimationFrame(() => requestAnimationFrame(done));
-      setTimeout(resolve, 400); // rAF may be throttled in background windows
-    });
-
-  async function doCapture() {
-    if (capturing || !rect) return;
-    const n = norm(rect);
-    if (n.w < MIN_SIZE || n.h < MIN_SIZE) {
-      showToast('That selection is too small. Drag a larger area.');
-      return;
-    }
-    capturing = true;
-    // Remove the overlay from rendering completely before the browser grabs pixels.
-    host.style.display = 'none';
-    await nextFrames();
-
-    let resp;
-    try {
-      resp = await chrome.runtime.sendMessage({
-        type: 'AREA_CAPTURE',
-        rect: { x: n.x, y: n.y, w: n.w, h: n.h },
-        vw: vw(),
-        vh: vh(),
-        dpr: window.devicePixelRatio || 1,
-      });
-    } catch (err) {
-      resp = {
-        ok: false,
-        error: {
-          message: /context invalidated/i.test(String(err && err.message))
-            ? 'Snapshot was updated or reloaded. Refresh this page and try again.'
-            : 'Could not reach the extension. Please try again.',
-        },
-      };
-    }
-
-    if (resp && resp.ok) {
-      cleanup();
-      return;
-    }
-    host.style.display = '';
-    capturing = false;
-    showToast((resp && resp.error && resp.error.message) || 'The screenshot could not be taken.');
+  }
+  listen(layer, 'pointerdown', e => {
+    if (!e.isTrusted || pending || !e.isPrimary || e.button !== 0 || toolbar.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    syncView();
     layer.focus({ preventScroll: true });
+    notice.hidden = true;
+    const { x, y } = point(e);
+    const dir = e.target.dataset?.dir;
+    const mode = dir ? 'resize' : selection.contains(e.target) ? 'move' : 'draw';
+    const before = rect;
+    if (mode === 'draw') rect = { x1: x, x2: x, y1: y, y2: y };
+    drag = { mode, dir, x, y, before, start: { ...rect }, id: e.pointerId };
+    layer.setPointerCapture(e.pointerId);
+    render();
+  });
+  function move(e) {
+    if (!drag || drag.id !== e.pointerId) return;
+    const { x, y } = point(e);
+    const { start: r, dir, mode } = drag;
+    if (mode === 'move') {
+      const dx = clamp(x - drag.x, -r.x1, viewport.width - r.x2);
+      const dy = clamp(y - drag.y, -r.y1, viewport.height - r.y2);
+      rect = { x1: r.x1 + dx, y1: r.y1 + dy, x2: r.x2 + dx, y2: r.y2 + dy };
+    } else if (mode === 'resize') {
+      rect = { ...r };
+      if (dir.includes('n')) rect.y1 = y;
+      if (dir.includes('s')) rect.y2 = y;
+      if (dir.includes('w')) rect.x1 = x;
+      if (dir.includes('e')) rect.x2 = x;
+    } else {
+      rect = { ...r, x2: x, y2: y };
+    }
+    render();
+  }
+  function endPointer() {
+    const id = drag.id;
+    drag = null;
+    if (layer.hasPointerCapture(id)) layer.releasePointerCapture(id);
+  }
+  listen(layer, 'pointermove', move);
+  listen(layer, 'pointerup', e => {
+    if (!drag || drag.id !== e.pointerId) return;
+    move(e);
+    endPointer();
+    rect = edges(rect);
+    if (rect.x2 - rect.x1 < MIN || rect.y2 - rect.y1 < MIN) rect = null;
+    render();
+  });
+  listen(layer, 'pointercancel', e => {
+    if (drag?.id !== e.pointerId) return;
+    rect = drag.before;
+    endPointer();
+    render();
+  });
+  listen(layer, 'click', e => e.stopPropagation());
+  listen(layer, 'contextmenu', e => {
+    if (!e.isTrusted) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (!pending) cleanup();
+  });
+  listen(copy, 'click', () => capture('copy'));
+  listen(save, 'click', () => capture('save'));
+
+  function onKey(e) {
+    if (!e.isTrusted || e.isComposing) return;
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    const focused = root.activeElement;
+    let action;
+    if (key === 'escape') action = cleanup;
+    else if (rect && !drag && key === 'tab') action = () =>
+      (focused === copy || (focused !== save && e.shiftKey) ? save : copy).focus({ preventScroll: true });
+    else if (rect && !drag && !e.altKey && !e.shiftKey) {
+      if (mod && key === 's') action = () => capture('save');
+      if (mod && key === 'c') action = () => capture('copy');
+      if (!mod && key === 'p') action = () => capture('preview');
+      if (!mod && (key === 'enter' || (key === ' ' && toolbar.contains(focused)))) {
+        action = () => capture(focused === save ? 'save' : 'copy');
+      }
+    }
+    if (action || [' ', 'pageup', 'pagedown', 'home', 'end', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'tab'].includes(key)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (!e.repeat && (!pending || key === 'escape')) action?.();
+    }
   }
 
-  // ---------- Teardown ----------
+  listen(window, 'keydown', onKey, { capture: true });
+  listen(window, 'wheel', e => {
+    // Ctrl+wheel and trackpad zoom must still reach the browser.
+    e.stopImmediatePropagation();
+    if (!e.ctrlKey && !e.metaKey) e.preventDefault();
+  }, { capture: true, passive: false });
+  for (const t of [window, vv]) {
+    listen(t, 'resize', syncView);
+    listen(t, 'scroll', syncView);
+  }
+  listen(window, 'pagehide', cleanup);
+
+  function showError(message) {
+    clearTimeout(timer);
+    notice.hidden = false;
+    notice.textContent = message;
+    timer = setTimeout(() => { notice.hidden = true; }, 4500);
+  }
+  function success(text) {
+    cleanup();
+    const feedback = el('div');
+    feedback.style.cssText = 'all:initial!important;position:fixed!important;z-index:2147483647!important;' +
+      'pointer-events:none!important;left:0!important;top:0!important;';
+    const shadow = feedback.attachShadow({ mode: 'closed' });
+    const status = el('div', 'notice done');
+    status.setAttribute('role', 'status');
+    status.append(icon('m5 12 4 4L19 6'), el('span', '', text));
+    status.style.left = viewport.left + viewport.width / viewport.scale / 2 + 'px';
+    status.style.top = viewport.top + (viewport.height - 26) / viewport.scale + 'px';
+    status.style.transform = 'translate(-50%, -100%) scale(' + (1 / viewport.scale) + ')';
+    shadow.append(el('style', '', cssText), status);
+    document.documentElement.append(feedback);
+    function dismiss() {
+      feedback.remove();
+      if (window.__sxCleanup === dismiss) delete window.__sxCleanup;
+    }
+    window.__sxCleanup = dismiss;
+    setTimeout(dismiss, 1450);
+  }
+  const waitForPaint = () => new Promise(resolve => {
+    requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 52)));
+    setTimeout(resolve, 450);
+  });
+  function pngBlob(url) {
+    const data = atob(url.slice(url.indexOf(',') + 1));
+    const bytes = new Uint8Array(data.length);
+    for (let i = 0; i < data.length; i++) bytes[i] = data.charCodeAt(i);
+    return new Blob([bytes], { type: 'image/png' });
+  }
+
+  async function capture(action) {
+    if (pending || drag || !rect || signal.aborted) return;
+    syncView();
+    if (!rect) return;
+    if (action === 'copy' && (!navigator.clipboard?.write || !window.ClipboardItem)) {
+      showError('This page can’t copy images directly. Press P to copy from preview, or choose Save.');
+      return;
+    }
+    const { x1, x2, y1, y2 } = rect;
+    const { vw, vh } = viewport;
+    const token = Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-');
+    pending = { token, view: viewport };
+    // Opacity hides every control without moving focus or triggering page hover effects.
+    layer.style.opacity = '0';
+    layer.style.cursor = 'wait';
+    try {
+      await waitForPaint();
+      if (signal.aborted) return;
+      const response = await chrome.runtime.sendMessage({
+        type: 'AREA_CAPTURE', action, token, vw, vh, pixelRatio: screenRatio,
+        rect: { x: x1, y: y1, w: x2 - x1, h: y2 - y1 },
+      });
+      if (signal.aborted) return;
+      if (!response?.ok) throw new Error(response?.error?.message || 'Could not take the screenshot. Try again.');
+      if (action === 'copy') {
+        const blob = pngBlob(response.png);
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        } catch {
+          throw new Error('Copy was blocked. Try Save, or press P to copy from preview.');
+        }
+        if (!signal.aborted) success('Copied to clipboard');
+      } else if (action === 'save') success(response.completed ? 'PNG saved' : 'Download started');
+      else cleanup();
+    } catch (err) {
+      if (signal.aborted) return;
+      pending = null;
+      layer.style.opacity = '';
+      layer.style.cursor = '';
+      syncView();
+      layer.focus({ preventScroll: true });
+      showError(/context invalidated/i.test(err.message) ? 'Refresh this tab to use the updated extension.' : err.message);
+    }
+  }
+
   function cleanup() {
-    clearTimeout(toastTimer);
-    window.removeEventListener('keydown', onKeyDown, true);
-    window.removeEventListener('wheel', blockWheel, { capture: true });
-    window.removeEventListener('touchmove', blockWheel, { capture: true });
-    window.removeEventListener('scroll', restoreScroll, true);
-    window.removeEventListener('resize', onResize);
+    if (signal.aborted) return;
+    controller.abort();
+    clearTimeout(timer);
+    if (layer.hidePopover && layer.isConnected && layer.matches(':popover-open')) layer.hidePopover();
     host.remove();
-    if (window.__sxCleanup === cleanup) delete window.__sxCleanup;
+    if (window.__sxCleanup === cleanup) {
+      delete window.__sxCleanup;
+      delete window.__sxValidate;
+    }
+    if (previousFocus?.isConnected && previousFocus !== document.body) previousFocus.focus?.({ preventScroll: true });
   }
   window.__sxCleanup = cleanup;
+  window.__sxValidate = token => !!pending && token === pending.token &&
+    !document.hidden && host.isConnected && sameView(pending.view, measure());
+  syncView();
+  layer.focus({ preventScroll: true });
 })();

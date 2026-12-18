@@ -1,79 +1,44 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Snapshot</title>
-    <link rel="stylesheet" href="../assets/theme.css" />
-    <link rel="stylesheet" href="popup.css" />
-  </head>
-  <body>
-    <header class="head">
-      <img class="logo" src="../assets/icons/icon48.png" alt="" width="36" height="36" />
-      <div class="titles">
-        <h1>Snapshot</h1>
-        <p>Capture the web, your way</p>
-      </div>
-    </header>
-
-    <div id="notice" class="banner" role="status" hidden></div>
-
-    <main id="view-actions" class="cards">
-      <button type="button" class="card" id="btn-area">
-        <span class="card-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M4 8V5a1 1 0 0 1 1-1h3" />
-            <path d="M16 4h3a1 1 0 0 1 1 1v3" />
-            <path d="M20 16v3a1 1 0 0 1-1 1h-3" />
-            <path d="M8 20H5a1 1 0 0 1-1-1v-3" />
-            <circle cx="12" cy="12" r="2" />
-          </svg>
-        </span>
-        <span class="card-body">
-          <strong>Capture Area</strong>
-          <small>Drag to select any part of the page</small>
-        </span>
-        <span class="card-arrow" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
-        </span>
-      </button>
-
-      <button type="button" class="card" id="btn-full">
-        <span class="card-icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="6" y="3" width="12" height="18" rx="2" />
-            <path d="M10 8h4" />
-            <path d="M10 12h4" />
-            <path d="M10 16h2" />
-          </svg>
-        </span>
-        <span class="card-body">
-          <strong>Capture Full Page</strong>
-          <small>Scroll &amp; stitch the entire page</small>
-        </span>
-        <span class="card-arrow" aria-hidden="true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6" /></svg>
-        </span>
-      </button>
-    </main>
-
-    <section id="view-progress" class="progress" hidden aria-live="polite">
-      <div class="spinner" aria-hidden="true"></div>
-      <p id="progress-text" class="progress-text">Starting…</p>
-      <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="progress-bar">
-        <span id="progress-fill"></span>
-      </div>
-      <p class="progress-hint">Keep this tab open and visible until it finishes.</p>
+<head>
+  <meta charset="utf-8">
+  <title>Snapshot</title>
+  <link rel="stylesheet" href="../assets/theme.css">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main id="view-actions" aria-label="Snapshot">
+    <button type="button" id="btn-area" disabled>
+      <svg aria-hidden="true" viewBox="0 0 28 28">
+        <path d="M9 4H5a1 1 0 0 0-1 1v4m9-5h2m4 0h4a1 1 0 0 1 1 1v4M4 13v2m0 4v4a1 1 0 0 0 1 1h4m4 0h1M24 13v1"/>
+        <path class="pointer" d="m13 12 11.6 5.5-5 1.8-1.9 5.2z"/>
+      </svg>
+      Capture area
+    </button>
+    <button type="button" id="btn-full" disabled>
+      <svg aria-hidden="true" viewBox="0 0 28 28">
+        <rect x="5.5" y="3" width="17" height="22" rx="2"/>
+        <path d="M6 8.5h16M9 5.8h.2m2.6 0h.2"/>
+        <path class="pointer" d="M14 12v9m-3-3 3 3 3-3"/>
+      </svg>
+      Capture full page
+    </button>
+  </main>
+  <div id="notice" class="banner" role="alert" hidden></div>
+  <section id="view-progress" hidden>
+    <div class="row">
+      <strong>Full page</strong>
       <button type="button" class="btn" id="btn-cancel">Cancel</button>
-    </section>
-
-    <footer class="foot">
-      <span class="lock" aria-hidden="true">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
-      </span>
-      Processed on your device. Nothing is uploaded.
-    </footer>
-
-    <script type="module" src="popup.js"></script>
-  </body>
+    </div>
+    <div id="progress-bar" role="progressbar" aria-label="Capture progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+      <span id="progress-fill"></span>
+    </div>
+    <div class="row status">
+      <p id="progress-text" role="status">Starting…</p>
+      <span id="percent">0%</span>
+    </div>
+    <p class="hint">Keep this tab visible until the preview opens.</p>
+  </section>
+  <script type="module" src="popup.js"></script>
+</body>
 </html>

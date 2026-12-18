@@ -1,11 +1,6 @@
-// Service worker (Manifest V3, ES module). Coordinates the popup, the page
-// overlay and the preview page. Nothing here talks to the network.
-//
-//   popup  --START_AREA / START_FULLPAGE / CANCEL / GET_STATUS-->  background
-//   content --AREA_CAPTURE {rect,vw,vh}-->                         background
-//   background --PROGRESS / JOB_DONE / JOB_FAILED-->               popup
-//   background --(IndexedDB blob + tab)-->                         preview page
-
+// Manifest V3 worker. Copy and Save finish in the originating tab.
+// Only a full page or an explicit preview request needs a preview record.
+import { buildFilename, downloadPngUrl } from './scripts/download.js';
 import { captureArea } from './scripts/capture.js';
 import { captureFullPage } from './scripts/fullpage.js';
 import {
@@ -101,8 +96,8 @@ async function toastInPage(tabId, message) {
         const box = document.createElement('div');
         box.textContent = msg;
         box.style.cssText =
-          'font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#ffd9db;background:#2a1d24;' +
-          'border:1px solid #e5484d;padding:10px 14px;border-radius:10px;max-width:340px;box-shadow:0 10px 30px rgba(0,0,0,.4)';
+          'font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:white;background:#282828;' +
+          'border-left:3px solid #ff887a;padding:10px 14px;border-radius:10px;max-width:340px;box-shadow:0 10px 30px rgba(0,0,0,.4)';
         root.appendChild(box);
         document.documentElement.appendChild(host);
         setTimeout(() => host.remove(), 6000);
@@ -136,13 +131,13 @@ async function startAreaSelection(tabId) {
   const tab = await getTab(tabId);
   await assertCapturable(tab);
   if (jobs.has(tabId)) throw new ShotError(ErrorCode.BUSY, 'A full-page capture is already running on this tab.');
-  const css = await loadSelectionCss();
+  const [css, zoom] = await Promise.all([loadSelectionCss(), chrome.tabs.getZoom(tabId)]);
   try {
     await chrome.scripting.executeScript({
       target: { tabId },
-      args: [css],
-      func: (cssText) => {
-        window.__SX_CSS = cssText;
+      args: [css, zoom],
+      func: (cssText, zoom) => {
+        window.__sxConfig = { cssText, zoom };
       },
     });
     await chrome.scripting.executeScript({ target: { tabId }, files: ['content/content.js'] });
@@ -151,20 +146,55 @@ async function startAreaSelection(tabId) {
   }
 }
 
+// Runtime messages in Chromium use JSON. Only a cropped PNG crosses back
+// to the isolated script, and only on Copy. Never put image URLs in page DOM.
+function pngDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
+}
+
 async function handleAreaCapture(msg, sender) {
   const tab = sender.tab;
-  if (!tab) throw new ShotError(ErrorCode.UNKNOWN, 'No tab was associated with this request.');
-  const fresh = await getTab(tab.id);
-  if (!fresh.active) {
-    throw new ShotError(ErrorCode.TAB_CHANGED, 'This tab is not visible any more. Switch back to it and try again.');
+  if (!tab || sender.frameId !== 0 || !['copy', 'save', 'preview'].includes(msg.action)) {
+    throw new ShotError(ErrorCode.UNKNOWN, 'Invalid screenshot request.');
   }
+
+  // Check after throttling as well. captureVisibleTab captures a window's
+  // active tab, which might have changed while the request was waiting.
+  const guard = async () => {
+    const fresh = await getTab(tab.id);
+    if (!fresh.active || fresh.windowId !== tab.windowId || fresh.url !== tab.url || jobs.has(tab.id)) {
+      throw new ShotError(ErrorCode.TAB_CHANGED, 'Stay on this tab and try again.');
+    }
+    const [check] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [msg.token],
+      func: token => window.__sxValidate?.(token) === true,
+    });
+    if (!check?.result || (sender.documentId && check.documentId !== sender.documentId)) {
+      throw new ShotError(ErrorCode.CAPTURE_FAILED, 'The view changed. Check your selection and try again.');
+    }
+  };
+
   const { blob, width, height } = await captureArea({
-    windowId: fresh.windowId,
-    rect: msg.rect,
-    vw: msg.vw,
-    vh: msg.vh,
+    windowId: tab.windowId, rect: msg.rect, vw: msg.vw, vh: msg.vh,
+    pixelRatio: msg.pixelRatio, guard,
   });
-  await openPreview({ blob, width, height, kind: 'area', tab: fresh });
+  if (msg.action === 'preview') {
+    await openPreview({ blob, width, height, kind: 'area', tab });
+    return { ok: true };
+  }
+  const url = await pngDataUrl(blob);
+  if (msg.action === 'save') {
+    const name = buildFilename({ kind: 'area', host: hostOf(tab.url) });
+    const completed = await downloadPngUrl(url, name);
+    return { ok: true, completed };
+  }
+  return { ok: true, png: url };
 }
 
 // ---------------------------------------------------------------- full-page capture
@@ -194,7 +224,7 @@ async function runFullPage(job) {
   const progress = (percent, text) => {
     job.percent = percent;
     job.text = text;
-    setBadge(tabId, `${Math.round(percent)}%`, '#4f5bff');
+    setBadge(tabId, `${Math.round(percent)}%`, '#0067b9');
     broadcast({ type: 'PROGRESS', tabId, percent, text });
   };
 
@@ -211,7 +241,7 @@ async function runFullPage(job) {
   } catch (e) {
     const err = toShotError(e, { url: tab && tab.url });
     if (err.code !== ErrorCode.CANCELLED) {
-      setBadge(tabId, '!', '#e5484d');
+      setBadge(tabId, '!', '#c42b1c');
       chrome.action.setTitle({ tabId, title: `Snapshot – ${err.message}` }).catch(() => {});
       setTimeout(() => {
         setBadge(tabId, '');
@@ -239,8 +269,7 @@ async function handleMessage(msg, sender) {
       return { ok: true };
 
     case 'AREA_CAPTURE':
-      await handleAreaCapture(msg, sender);
-      return { ok: true };
+      return handleAreaCapture(msg, sender);
 
     case 'START_FULLPAGE': {
       const tab = await getTab(msg.tabId);
